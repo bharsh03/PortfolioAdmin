@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { verifyToken } from '@/lib/auth';
-import { writeFile, mkdir } from 'fs/promises';
-import path from 'path';
+import { v2 as cloudinary } from 'cloudinary';
+
+cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+});
 
 async function isAuthenticated() {
     const cookieStore = await cookies();
@@ -24,26 +29,26 @@ export async function POST(req) {
         return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
 
-    const bytes = await file.arrayBuffer();
-    const buffer = Buffer.from(bytes);
-
-    const ext = path.extname(file.name).toLowerCase();
-    const allowed = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg'];
+    const ext = file.name.split('.').pop().toLowerCase();
+    const allowed = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'];
     if (!allowed.includes(ext)) {
         return NextResponse.json({ error: 'Invalid file type' }, { status: 400 });
     }
 
-    const safeName = `${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const bytes = await file.arrayBuffer();
+    const buffer = Buffer.from(bytes);
 
-    // Write to portfolio's public/uploads so the portfolio app can serve the file.
-    // PORTFOLIO_PUBLIC_DIR can be an absolute path or relative to this app's cwd.
-    const publicDirEnv = process.env.PORTFOLIO_PUBLIC_DIR;
-    const uploadDir = publicDirEnv
-        ? path.resolve(process.cwd(), publicDirEnv, 'uploads')
-        : path.join(process.cwd(), 'public', 'uploads');
+    try {
+        const result = await new Promise((resolve, reject) => {
+            cloudinary.uploader.upload_stream(
+                { folder: 'portfolio', resource_type: 'image' },
+                (err, result) => err ? reject(err) : resolve(result)
+            ).end(buffer);
+        });
 
-    await mkdir(uploadDir, { recursive: true });
-    await writeFile(path.join(uploadDir, safeName), buffer);
-
-    return NextResponse.json({ url: `/uploads/${safeName}` });
+        return NextResponse.json({ url: result.secure_url });
+    } catch (err) {
+        console.error('Cloudinary upload error:', err);
+        return NextResponse.json({ error: 'Upload failed' }, { status: 500 });
+    }
 }
